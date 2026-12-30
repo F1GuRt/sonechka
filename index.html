@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#000000">
+<title>Сонечка</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000000; }
+  body { overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  button {
+    position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    min-height: 48px; padding: 0 20px; border: 0; background: none; cursor: pointer; white-space: nowrap;
+    font: 600 16px ui-monospace, Menlo, Consolas, "Roboto Mono", monospace; color: #ffffff;
+    opacity: 0; visibility: hidden; transition: opacity 1.2s, visibility 1.2s, color .2s;
+  }
+  button.on { opacity: .7; visibility: visible; }
+  button:hover { opacity: 1; }
+  button:focus-visible { outline: 2px solid #ffffff; border-radius: 6px; }
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="Слово «Сонечка» и сердце, собранные из символов клавиатуры"></canvas>
+<button id="again" type="button">[ ещё раз ]</button>
+<script>
+(() => {
+'use strict';
+
+// Telegram Mini App: сообщаем, что страница готова, без внешних скриптов
+function tg(type, data = {}) {
+  try {
+    if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent(type, JSON.stringify(data));
+    else if (window.external && 'notify' in window.external) window.external.notify(JSON.stringify({ eventType: type, eventData: data }));
+    else if (window.parent !== window) window.parent.postMessage(JSON.stringify({ eventType: type, eventData: data }), '*');
+  } catch (e) {}
+}
+tg('web_app_ready');
+tg('web_app_expand');
+tg('web_app_set_header_color', { color: '#000000' });
+tg('web_app_set_background_color', { color: '#000000' });
+tg('web_app_setup_swipe_behavior', { allow_vertical_swipe: false });
+
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+const again = document.getElementById('again');
+const glow = document.createElement('canvas'), gctx = glow.getContext('2d');
+
+const GLYPHS = [...'@#$%&*+=?!<>{}[]~^/\\;:№₽0123578'];
+const FONT = 'bold {}px ui-monospace, Menlo, Consolas, "Roboto Mono", "Courier New", monospace';
+const STEPS = 12, WHITE = STEPS;
+
+/* ---------- спрайты символов ---------- */
+const rows = [...Array.from({ length: STEPS }, (_, i) => { const v = Math.round(112 + 128 * i / (STEPS - 1)); return `rgb(${v} ${v} ${v})`; }), '#fff'];
+const atlases = [72, 36, 18].map(cell => {
+  const cv = document.createElement('canvas');
+  cv.width = cell * GLYPHS.length; cv.height = cell * rows.length;
+  const g = cv.getContext('2d');
+  g.font = FONT.replace('{}', cell * .72); g.textAlign = 'center'; g.textBaseline = 'middle';
+  rows.forEach((color, y) => {
+    g.fillStyle = color;
+    GLYPHS.forEach((ch, x) => g.fillText(ch, (x + .5) * cell, (y + .53) * cell));
+  });
+  return { cell, cv };
+});
+function draw(glyph, row, x, y, size) {
+  const s = size / .72, px = s * dpr;
+  const a = px > 42 ? atlases[0] : px > 20 ? atlases[1] : atlases[2];
+  ctx.drawImage(a.cv, glyph * a.cell, row * a.cell, a.cell, a.cell, x - s / 2, y - s / 2, s, s);
+}
+
+/* ---------- буквы: рисуем осевые линии под нужную ширину и высоту ---------- */
+const arc = (cx, cy, r, a, b) => Array.from({ length: 37 }, (_, i) => {
+  const t = (a + (b - a) * i / 36) * Math.PI / 180;
+  return [cx + r * Math.cos(t), cy + r * Math.sin(t)];
+});
+// w и h: размер буквы, m: половина толщины штриха
+function glyphPaths(ch, w, h, m, rise) {
+  const top = ch === 'С' ? 0 : h * rise, xh = h - top;
+  const L = m, R = w - m, T = top + m, B = h - m, r = (R - L) / 2, cx = w / 2;
+  const straight = Math.max(0, B - T - 2 * r), mid = top + xh * .5;
+  switch (ch) {
+    case 'С': return [[[R, T + r + straight * .16], ...arc(cx, T + r, r, 0, -180), ...arc(cx, B - r, r, 180, 0), [R, B - r - straight * .16]]];
+    case 'о': return [[...arc(cx, T + r, r, 0, -180), ...arc(cx, B - r, r, 180, 0), [R, T + r]]];
+    case 'н': return [[[L, top], [L, h]], [[R, top], [R, h]], [[L + m, mid], [R - m, mid]]];
+    case 'е': return [[[R, mid], [R, T + r], ...arc(cx, T + r, r, 0, -180), ...arc(cx, B - r, r, 180, straight > r * 1.5 ? 0 : 50)], [[L + m, mid], [R - m, mid]]];
+    case 'ч': { const y = top + xh * .56; return [[[R, top], [R, h]], [[L, top], ...arc(L + r, y - r, r, 180, 90), [R - m, y]]]; }
+    case 'к': return [[[L, top], [L, h]], [[L + m * 1.9, mid], [R, top]], [[L + m * 1.9, mid], [R, h]]];
+    case 'а': {
+      const y = top + xh * .43, q = Math.min(r, (B - y) / 2);
+      return [[[L, T + r], ...arc(cx, T + r, r, -180, 0), [R, h]], [[R - m, y], ...arc(L + q, y + q, q, -90, -180), ...arc(L + q, B - q, q, 180, 90), [R - m, B]]];
+    }
+  }
+}
+
+function resample(line, step) {
+  const len = [0];
+  for (let i = 1; i < line.length; i++) len.push(len[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
+  const total = len[len.length - 1], n = Math.max(1, Math.round(total / step)), out = [];
+  for (let k = 0, i = 1; k < n; k++) {
+    const d = (k + .5) / n * total;
+    while (len[i] < d) i++;
+    const f = (d - len[i - 1]) / (len[i] - len[i - 1] || 1);
+    out.push([line[i - 1][0] + (line[i][0] - line[i - 1][0]) * f, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * f]);
+  }
+  return out;
+}
+function offset(line, d) {
+  return line.map((p, i) => {
+    const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)];
+    const x = b[0] - a[0], y = b[1] - a[1], l = Math.hypot(x, y) || 1;
+    return [p[0] - y / l * d, p[1] + x / l * d];
+  });
+}
+function addSpaced(list, pts, min) {
+  for (const p of pts) if (!list.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < min)) list.push(p);
+}
+function letterPoints(ch, w, h, th, lanes, rise) {
+  const sp = th / lanes, pts = [];
+  for (const path of glyphPaths(ch, w, h, th / 2, rise))
+    for (let l = 0; l < lanes; l++) addSpaced(pts, resample(offset(path, (l + .5) * sp - th / 2), sp), sp * .74);
+  return pts;
+}
+function wordPoints(text, x0, y0, width, h, first = 0) {
+  const n = text.length, rise = text[0] === 'С' ? .22 : 0;
+  const col = width / (n + (n - 1) * .2), gap = col * .2, th = col * .29;
+  const lanes = th < 24 ? 2 : th < 60 ? 3 : 4, out = [];
+  [...text].forEach((ch, i) => {
+    for (const [x, y] of letterPoints(ch, col, h, th, lanes, rise)) out.push({ x: x0 + i * (col + gap) + x, y: y0 + y, s: th / lanes * 1.42, i: first + i });
+  });
+  return out;
+}
+function heartPoints(w, h, sp) {
+  const outline = Array.from({ length: 241 }, (_, i) => {
+    const t = i / 240 * Math.PI * 2;
+    return [Math.sin(t) ** 3 * w / 2, (-(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) - 2.6) * h / 28.9];
+  });
+  const pts = [];
+  for (let s = 1; s > .02; s -= sp / (Math.min(w, h) * .45)) addSpaced(pts, resample(outline.map(p => [p[0] * s, p[1] * s]), sp), sp * .76);
+  return pts;
+}
+
+/* ---------- сценарий, секунды ---------- */
+const T_IN = .5, LETTER = .44, T_OUT = 5.8, T_HEART = 7.3, HEART_READY = 8.9, T_ALL = HEART_READY + 2, T_NAME = T_ALL + .5, T_END = T_NAME + 3.2;
+
+/* ---------- раскладка ---------- */
+let quality = 1, W, H, dpr, word = [], heart = [], name = [], dust = [], big, fin;
+
+function resizeCanvas() {
+  dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, Math.min(W, H) < 600 ? 3 : 2) * quality);
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+}
+function layout() {
+  W = window.innerWidth; H = window.innerHeight;
+  resizeCanvas();
+  glow.width = Math.ceil(W / 7); glow.height = Math.ceil(H / 7);
+
+  let seed = 20;
+  const rnd = () => { seed = seed * 16807 % 2147483647; return seed / 2147483647; };
+  const rand = p => Object.assign(p, { r: rnd(), q: rnd(), g: Math.floor(rnd() * GLYPHS.length), ox: 0, oy: 0, vx: 0, vy: 0 });
+
+  // слово на весь экран
+  const pad = Math.max(12, Math.min(W, H) * .04);
+  const ww = W - pad * 2, wh = H - pad * 3.2;
+  if (H > W) {
+    // на вертикальном экране в одну строку буквы слишком узкие, поэтому три строки
+    const gap = wh * .045, u = (wh - gap * 2) / 3.2;
+    word = [
+      ...wordPoints('Со', pad, pad * 1.6, ww, u * 1.2, 0),
+      ...wordPoints('неч', pad, pad * 1.6 + u * 1.2 + gap, ww, u, 2),
+      ...wordPoints('ка', pad, pad * 1.6 + u * 2.2 + gap * 2, ww, u, 5),
+    ].map(rand);
+  } else word = wordPoints('Сонечка', pad, pad * 1.6, ww, wh).map(rand);
+
+  // сердце на весь экран: тянется под форму экрана, но остаётся сердцем
+  const aw = W - pad * 2, ah = H - pad * 2.4;
+  const hw = Math.min(aw, ah * 1.4), hh = Math.min(ah, hw * 1.4);
+  big = { w: hw, h: hh, x: W / 2, y: H / 2 };
+  const hs = Math.max(12, Math.sqrt(hw * hh) / 40);
+  heart = heartPoints(hw, hh, hs).map(p => rand({ x: p[0], y: p[1], s: hs * 1.36 }));
+
+  // финал: сердце, под ним слово
+  const tall = H > W, room = H - 84 - pad;
+  const nw = tall ? W * .88 : Math.min(W * .7, H * 1.05), nh = Math.min(nw / 8.2 * 2.3, room * .3);
+  const gap = room * .06;
+  const fh = Math.min(room - nh - gap, tall ? W * .8 : 1e9), fw = fh * 1.08;
+  const y0 = pad + (room - nh - gap - fh) / 2;
+  fin = { w: fw, h: fh, x: W / 2, y: y0 + fh / 2 };
+  name = wordPoints('Сонечка', (W - nw) / 2, y0 + fh + gap, nw, nh).map(rand);
+
+  dust = Array.from({ length: Math.round(Math.min(110, W * H / 9000)) }, () => ({
+    x: rnd(), y: rnd(), v: .012 + rnd() * .03, s: 8 + rnd() * 12, g: Math.floor(rnd() * GLYPHS.length), p: rnd() * 6.283, o: .12 + rnd() * .25,
+  }));
+}
+
+/* ---------- анимация ---------- */
+const clamp = v => v < 0 ? 0 : v > 1 ? 1 : v;
+// плавное проявление символа, у каждого со своей небольшой задержкой
+const appear = (p, start) => { const v = clamp((clock - start - p.r * .5) / 1.1); return v * v * (3 - 2 * v); };
+const io = v => (v = clamp(v)) < .5 ? 4 * v ** 3 : 1 - (2 - 2 * v) ** 3 / 2;
+const mix = (a, b, k) => a + (b - a) * k;
+const bump = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
+
+const pointer = { x: 0, y: 0, on: false };
+let clock = 0, last = 0, drag = 1, reach = 60;
+
+function put(p, x, y, s, alpha, dt) {
+  if (alpha <= .01) return;
+  const t = clock;
+  // символы разбегаются от пальца или курсора
+  if (pointer.on) {
+    const dx = x + p.ox - pointer.x, dy = y + p.oy - pointer.y, l = Math.hypot(dx, dy) || 1;
+    if (l < reach) { const f = (1 - l / reach) * 2600 * dt; p.vx += dx / l * f; p.vy += dy / l * f; }
+  }
+  if (p.vx || p.vy || p.ox || p.oy) {
+    p.vx = (p.vx - p.ox * 38 * dt) * drag; p.vy = (p.vy - p.oy * 38 * dt) * drag;
+    p.ox += p.vx * dt; p.oy += p.vy * dt;
+    x += p.ox; y += p.oy;
+  }
+  // перелив: волна от серого к белому, блик наискосок и редкие искры
+  const span = Math.max(300, W * .7);
+  const wave = .5 + .5 * Math.sin(((x + y * .55) / span - t * .42) * 6.283 + p.q * .9);
+  const row = Math.round(wave * (STEPS - 1));
+  const glyph = (p.g + Math.floor(t * .55 + p.r * 10) * 7) % GLYPHS.length;
+  const sweep = ((x - y * .5) / (span * 1.6) - t * .45 + 50) % 1;
+  const spark = Math.max(0, Math.sin(t * 2.1 + p.r * 220) - .93) * 14;
+  const shine = Math.min(1, bump(sweep, .5, .055) * .9 + spark);
+  const size = s * (1 + shine * .22);
+  ctx.globalAlpha = alpha; draw(glyph, row, x, y, size);
+  if (shine > .04) { ctx.globalAlpha = alpha * shine; draw(glyph, WHITE, x, y, size); }
+}
+
+function render(dt) {
+  const t = clock;
+  drag = Math.exp(-5 * dt); reach = Math.min(90, Math.max(48, W * .09));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, W, H);
+
+  for (const d of dust) {
+    const y = ((d.y - t * d.v) % 1 + 1) % 1;
+    ctx.globalAlpha = d.o * (.6 + .4 * Math.sin(t * 1.3 + d.p)) * clamp(t / 1.2) * Math.min(1, y * 6, (1 - y) * 6);
+    draw(d.g, STEPS - 1, d.x * W + Math.sin(t * .5 + d.p) * 14, y * H, d.s);
+  }
+
+  // 1. слово слева направо, потом оно плавно растворяется
+  if (t < T_HEART + 1) for (const p of word)
+    put(p, p.x, p.y, p.s, appear(p, T_IN + p.i * LETTER) * (1 - appear(p, T_OUT)), dt);
+
+  // 2. сердце на весь экран, 2 секунды, затем уменьшается
+  if (t > T_HEART) {
+    const m = io((t - T_ALL) / 1.3);
+    const cx = mix(big.x, fin.x, m), cy = mix(big.y, fin.y, m);
+    const sx = mix(1, fin.w / big.w, m), sy = mix(1, fin.h / big.h, m), sz = Math.sqrt(sx * sy);
+    for (const p of heart) put(p, cx + p.x * sx, cy + p.y * sy, p.s * sz, appear(p, T_HEART), dt);
+  }
+
+  // 3. всё вместе: слово возвращается под сердце
+  if (t > T_NAME) for (const p of name) put(p, p.x, p.y, p.s, appear(p, T_NAME + p.i * .16), dt);
+
+  // мягкое свечение: уменьшенная копия кадра поверх самого кадра
+  gctx.clearRect(0, 0, glow.width, glow.height);
+  gctx.drawImage(canvas, 0, 0, glow.width, glow.height);
+  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .4;
+  ctx.drawImage(glow, 0, 0, W, H);
+
+  again.classList.toggle('on', t > T_END);
+}
+
+// если устройство не успевает рисовать, снижаем чёткость, а не плавность
+let slow = 0, frames = 0;
+function adapt(ms) {
+  if (ms > 200) return;
+  frames++; slow += ms;
+  if (frames < 30) return;
+  if (slow / frames > 24 && quality > .5) {
+    quality *= .8;
+    resizeCanvas();
+  }
+  frames = slow = 0;
+}
+
+function loop(now) {
+  adapt(now - last);
+  const dt = Math.min(.05, (now - last) / 1000 || 0);
+  last = now; clock += dt;
+  render(dt);
+  requestAnimationFrame(loop);
+}
+
+addEventListener('resize', () => { layout(); render(0); });
+const at = e => { pointer.x = e.clientX; pointer.y = e.clientY; };
+canvas.addEventListener('pointermove', e => { at(e); pointer.on = true; });
+canvas.addEventListener('pointerdown', e => {
+  at(e); pointer.on = true;
+  if (clock < T_IN) return;
+  for (const p of [...word, ...heart, ...name]) { const a = Math.random() * 6.283, v = 120 + Math.random() * 420; p.vx += Math.cos(a) * v; p.vy += Math.sin(a) * v; }
+});
+const leave = () => { pointer.on = false; };
+canvas.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') leave(); });
+canvas.addEventListener('pointercancel', leave);
+canvas.addEventListener('pointerleave', leave);
+again.addEventListener('click', () => { clock = 0; again.blur(); });
+
+layout();
+window.sonechka = { info: () => [dpr, quality, word.length, heart.length, name.length], seek(t) { clock = t; render(0); } };
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
